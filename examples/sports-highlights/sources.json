@@ -1,0 +1,127 @@
+{
+  "use_case": "sports-highlights",
+  "title": "Amateur sports highlights",
+  "notes": "Two full amateur basketball games with continuous play from fixed wide cameras, physical scoreboards and readable jersey numbers, plus short Pexels clips. The high-school game shows minors: blur faces of players not cleared for publication.",
+  "items": [
+    {
+      "id": "hctv-hazen-boys-basketball-lyndon-2023",
+      "title": "Hazen Boys Basketball playing Lyndon, January 16, 2023 (Hardwick Community Television)",
+      "kind": "video",
+      "page_url": "https://commons.wikimedia.org/wiki/File:Hazen_Boys_Basketball_playing_Lyndon-_January_16%2C_2023.webm",
+      "download_url": "https://upload.wikimedia.org/wikipedia/commons/1/11/Hazen_Boys_Basketball_playing_Lyndon-_January_16%2C_2023.webm",
+      "licence": {
+        "id": "CC-BY-4.0",
+        "url": "https://creativecommons.org/licenses/by/4.0/"
+      },
+      "licence_evidence_url": "https://commons.wikimedia.org/wiki/File:Hazen_Boys_Basketball_playing_Lyndon-_January_16%2C_2023.webm",
+      "attribution": "\"Hazen Boys Basketball playing Lyndon- January 16, 2023\" by Hardwick Community Television (HCTV), CC BY 4.0, via Wikimedia Commons",
+      "notices": [
+        "CC BY 4.0: credit the author with the title, source and licence link, and state that the work was changed (for example \"cut, captioned and reframed by Editframe\").",
+        "Do not suggest that the licensor endorses Editframe or its use of the work.",
+        "High-school players are minors: blur the faces of players who have not been cleared, and do not name players in captions."
+      ],
+      "sha256": "54dedaee0b04a0bab210b6fe730f857edaf193ec5c28a03a84bf005aa64f5bf9",
+      "bytes": 1416244469,
+      "duration_ms": 3589548,
+      "width": 1280,
+      "height": 720,
+      "excerpt": {
+        "start_ms": 840000,
+        "end_ms": 1140000
+      },
+      "labels": {
+        "sport": "basketball",
+        "level": "high school varsity",
+        "scoreboard": "wall scoreboard above the far basket (score, period, player foul)",
+        "jersey_numbers": true,
+        "minors": true
+      },
+      "notes": "Full game, 60 minutes at 1280x720; the excerpt is five minutes of continuous play. Uploaded to Commons from HCTV's CC BY YouTube channel."
+    },
+    {
+      "id": "grosbasket-triglav-2015-03-24",
+      "title": "Grosbasket vs Triglav, Slovenian women's first league, March 24, 2015",
+      "kind": "video",
+      "page_url": "https://commons.wikimedia.org/wiki/File:GROSBASKET_-_TRIGLAV_24MAR15.webm",
+      "download_url": "https://upload.wikimedia.org/wikipedia/commons/e/e0/GROSBASKET_-_TRIGLAV_24MAR15.webm",
+      "licence": {
+        "id": "CC-BY-3.0",
+        "url": "https://creativecommons.org/licenses/by/3.0/"
+      },
+      "licence_evidence_url": "https://commons.wikimedia.org/wiki/File:GROSBASKET_-_TRIGLAV_24MAR15.webm",
+      "attribution": "\"GROSBASKET - TRIGLAV 24MAR15\" by Stasil BURJA, CC BY 3.0, via Wikimedia Commons",
+      "notices": [
+        "CC BY 3.0: credit the author with the title, source and licence link, and state that the work was changed (for example \"cut, captioned and reframed by Editframe\").",
+        "Do not suggest that the licensor endorses Editframe or its use of the work."
+      ],
+      "sha256": "34d04f46af7ed50216750e5fce0e459dd4e0d44d096d8276b7ea156cee7c2f5a",
+      "bytes": 234861024,
+      "duration_ms": 594665,
+      "width": 1280,
+      "height": 720,
+      "labels": {
+        "sport": "basketball",
+        "level": "women's club league",
+        "scoreboard": "electronic scoreboard on the far wall",
+        "jersey_numbers": true,
+        "final_score": "59:64"
+      },
+      "notes": "Ten minutes of game footage from a courtside camera, 1280x720."
+    },
+    {
+      "id": "pexels-video-8834659",
+      "title": "Men Playing Basketball",
+      "kind": "video",
+      "page_url": "https://www.pexels.com/video/men-playing-basketball-8834659/",
+      "download_url": "https://videos.pexels.com/video-files/8834659/8834659-hd_2048_1080_25fps.mp4",
+      "licence": {
+        "id": "Pexels-License",
+        "url": "https://www.pexels.com/license/"
+      },
+      "licence_evidence_url": "https://www.pexels.com/video/men-playing-basketball-8834659/",
+      "attribution": "Video by Gustavo Fring from Pexels",
+      "notices": [
+        "Pexels License: free to use and modify, including commercially; attribution is not required and is given as a courtesy.",
+        "Do not sell or redistribute the unaltered file, including on stock, wallpaper or media platforms: publish rendered outputs only, never this source file.",
+        "Identifiable people must not appear in a bad light or offensive way, and outputs must not imply that people or brands shown endorse Editframe.",
+        "Do not use the footage as part of a trademark, design mark, trade name, business name or service mark; logos and trademarks visible in frame are not licensed."
+      ],
+      "sha256": "62d290efdfcdedc5768682b868b38d7d051e0cab16ebcfc5e52d42296bdf5964",
+      "bytes": 13363274,
+      "duration_ms": 21360,
+      "width": 2048,
+      "height": 1080,
+      "labels": {
+        "sport": "basketball",
+        "level": "pickup game"
+      }
+    },
+    {
+      "id": "pexels-video-19253583",
+      "title": "A group of young men playing soccer on a dirt field",
+      "kind": "video",
+      "page_url": "https://www.pexels.com/video/a-group-of-young-men-playing-soccer-on-a-dirt-field-19253583/",
+      "download_url": "https://videos.pexels.com/video-files/19253583/19253583-hd_1920_1080_24fps.mp4",
+      "licence": {
+        "id": "Pexels-License",
+        "url": "https://www.pexels.com/license/"
+      },
+      "licence_evidence_url": "https://www.pexels.com/video/a-group-of-young-men-playing-soccer-on-a-dirt-field-19253583/",
+      "attribution": "Video by Khanh Hoang Minh 2 from Pexels",
+      "notices": [
+        "Pexels License: free to use and modify, including commercially; attribution is not required and is given as a courtesy.",
+        "Do not sell or redistribute the unaltered file, including on stock, wallpaper or media platforms: publish rendered outputs only, never this source file.",
+        "Identifiable people must not appear in a bad light or offensive way, and outputs must not imply that people or brands shown endorse Editframe.",
+        "Do not use the footage as part of a trademark, design mark, trade name, business name or service mark; logos and trademarks visible in frame are not licensed."
+      ],
+      "sha256": "ccfb6421f5cf6cd499b3e09c2f33e1a8873011f51c47b9b7ae5605f401698a91",
+      "bytes": 27072954,
+      "duration_ms": 40042,
+      "width": 1920,
+      "height": 1080,
+      "labels": {
+        "sport": "football (soccer)"
+      }
+    }
+  ]
+}

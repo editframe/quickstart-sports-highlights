@@ -1,0 +1,51 @@
+{
+  "type": "object",
+  "description": "One play from the moments step, cut into a clip from the motion and detect steps' marks in its span. Times are in source milliseconds.",
+  "properties": {
+    "name": {
+      "type": "string"
+    },
+    "start_ms": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "action_ms": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "end_ms": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "build_up_ms": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Where the live build-up of the play starts, which leads in a replay that opens on a cut."
+    },
+    "duration_ms": {
+      "type": "integer",
+      "minimum": 1000,
+      "description": "The render's length, when given; without it the render lasts as long as the clip, at most 6000 ms."
+    },
+    "focus_start": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1,
+      "description": "Fallback position of the ball handler before the action, as a fraction of the frame width."
+    },
+    "focus_action": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "basket_x": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    }
+  },
+  "required": [
+    "start_ms",
+    "end_ms"
+  ]
+}

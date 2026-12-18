@@ -1,0 +1,421 @@
+<script>
+  // Assembles a highlight reel from RENDER_DATA: the moments step's ranked
+  // plays and the clips a render step cut of each, which last their render's
+  // duration_ms. A landscape render gets a title card, lower thirds and an
+  // end card; a portrait render plays the vertically framed clips between a
+  // header and the captions.
+  (function () {
+    var data = window.RENDER_DATA || {};
+    var source = data.source || {};
+    var steps = data.steps || {};
+    var plan = (steps.moments && steps.moments.metadata) || {};
+    var portrait = window.innerHeight > window.innerWidth;
+    var W = window.innerWidth || (portrait ? 1080 : 1280);
+    var H = Math.round(W * (portrait ? 16 / 9 : 9 / 16));
+    var u = W / (portrait ? 1080 : 1280);
+    // Each total must equal the duration_ms of the render step of that orientation.
+    var TOTAL = portrait ? 30000 : 75000;
+    var TITLE = portrait ? 0 : 3500;
+    var END = portrait ? 3500 : 5000;
+    var WIPE = 320;
+    var srcW = source.width || 1280;
+    var srcH = source.height || 720;
+    var srcEnd = source.duration_ms || 1e9;
+
+    var px = function (value) {
+      return Math.round(value * u) + "px";
+    };
+    var clamp = function (value, low, high) {
+      return Math.min(high, Math.max(low, value));
+    };
+    var escape = function (text) {
+      return String(text == null ? "" : text).replace(/[&<>"']/g, function (c) {
+        return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+      });
+    };
+
+    // A club names the upload after the game, "<home> vs <away>, <details>".
+    var game = (function () {
+      var base = String(source.filename || "").replace(/\.[a-z0-9]{2,4}$/i, "");
+      var match = base.match(/^(.+?)\s+(?:vs\.?|v\.?|versus|playing|against)\s+(.+)$/i);
+      if (!match) return null;
+      var rest = match[2].split(",");
+      return { home: match[1].trim(), away: rest[0].trim(), detail: rest.slice(1).join(",").trim() };
+    })();
+
+    // Attribution the footage licences require, by source file.
+    var CREDITS = [
+      {
+        match: /grosbasket/i,
+        work: "\u201cGROSBASKET - TRIGLAV 24MAR15\u201d by Stasil BURJA, via Wikimedia Commons",
+        licence: "CC BY 3.0 \u00b7 creativecommons.org/licenses/by/3.0",
+        short: "Footage: Stasil BURJA \u00b7 CC BY 3.0",
+      },
+      {
+        match: /hazen/i,
+        work: "\u201cHazen Boys Basketball playing Lyndon- January 16, 2023\u201d by Hardwick Community Television (HCTV), via Wikimedia Commons",
+        licence: "CC BY 4.0 \u00b7 creativecommons.org/licenses/by/4.0",
+        short: "Footage: HCTV \u00b7 CC BY 4.0",
+      },
+      { match: /8834659/, work: "Video by Gustavo Fring from Pexels", licence: "Pexels License", short: "Video: Gustavo Fring / Pexels" },
+      { match: /19253583/, work: "Video by Khanh Hoang Minh 2 from Pexels", licence: "Pexels License", short: "Video: Khanh Hoang Minh 2 / Pexels" },
+    ];
+    var credit = null;
+    for (var c = 0; c < CREDITS.length; c++) {
+      if (CREDITS[c].match.test(String(source.filename || ""))) credit = CREDITS[c];
+    }
+
+    var hex = function (value, fallback) {
+      var text = String(value || "").trim().replace(/^#?/, "#");
+      return /^#[0-9a-f]{6}$/i.test(text) ? text : fallback;
+    };
+    var luminance = function (color) {
+      var n = parseInt(color.slice(1), 16);
+      return (0.299 * ((n >> 16) & 255) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) / 255;
+    };
+    var titleCase = function (text) {
+      return String(text || "").replace(/^./, function (first) {
+        return first.toUpperCase();
+      });
+    };
+    // The home team, named first, wears the light shirts.
+    var teamOf = function (side, given, fallbackName, fallbackColor) {
+      var info = plan[side] || {};
+      var name = (given || info.name || titleCase(info.kit) || fallbackName).trim();
+      var color = hex(info.color, fallbackColor);
+      if (luminance(color) > 0.86 || luminance(color) < 0.08) color = fallbackColor;
+      return {
+        name: name,
+        short: name.split(/\s+/)[0].toUpperCase().slice(0, 14),
+        color: color,
+        ink: luminance(color) > 0.6 ? "#0b0d12" : "#ffffff",
+      };
+    };
+    var teams = {
+      light: teamOf("light_team", game && game.home, "Home", "#2bb673"),
+      dark: teamOf("dark_team", game && game.away, "Away", "#2f6fe0"),
+    };
+    var matchup = teams.light.name + " vs " + teams.dark.name;
+    var detail = game ? titleCase(game.detail) : "";
+
+    var LABELS = {
+      three_pointer: "3-pointer", layup: "Lay-up", dunk: "Dunk", floater: "Floater", jump_shot: "Jumper", putback: "Put-back",
+      and_one: "And-one", fast_break: "Fast break", buzzer_beater: "Buzzer-beater", free_throw: "Free throw",
+      block: "Block", steal: "Steal", assist: "Assist", goal: "Goal", save: "Save", shot: "Shot", skill: "Skill",
+      crowd_reaction: "Crowd", celebration: "Celebration", big_play: "Big play",
+    };
+    var REACTIONS = { crowd_reaction: true, celebration: true };
+
+    // Camera cuts, for the title and end cards' backgrounds. scene.cut times
+    // can trail the first frame of the new shot by a couple of frames.
+    var CUT_LEAD = 160;
+    var cuts = ((steps.scenes && steps.scenes.annotations) || [])
+      .filter(function (a) {
+        return a && a.kind === "scene.cut" && (a.confidence == null || a.confidence >= 0.2);
+      })
+      .map(function (a) {
+        return Math.round(a.start_ms);
+      })
+      .sort(function (a, b) {
+        return a - b;
+      });
+
+
+    // The clip of each moment, by its index in the moments list, and the
+    // clips' shape.
+    var clips = {};
+    var shape = portrait ? 5 / 4 : 9 / 16;
+    Object.keys(steps).forEach(function (namespace) {
+      var renders = ((steps[namespace] || {}).metadata || {}).renders;
+      (Array.isArray(renders) ? renders : []).forEach(function (r) {
+        if (r && r.status === "complete" && r.output_file_id && r.duration_ms > 0) {
+          clips[r.index] = { file: r.output_file_id, length: Math.round(r.duration_ms) };
+          if (r.width > 0 && r.height > 0) shape = r.height / r.width;
+        }
+      });
+    });
+    var moments = (Array.isArray(plan.moments) ? plan.moments : [])
+      .map(function (m, index) {
+        var clip = clips[index];
+        if (!clip) return null;
+        var start = Math.round(m.start_ms) || 0;
+        var end = Math.round(m.end_ms) || start;
+        var action = Math.round(m.action_ms);
+        if (!(action >= start && action <= end)) action = Math.round(start + 0.65 * (end - start));
+        return {
+          file: clip.file,
+          full: clip.length,
+          length: clip.length,
+          action: action,
+          label: String(m.label || ""),
+          team: m.team === "light" || m.team === "dark" ? m.team : "none",
+          text: String(m.text || "").trim().replace(/^(\d{1,2})(?=\s)/, "#$1"),
+          rank: Number(m.rank) || 1,
+          confidence: m.confidence == null ? 1 : Number(m.confidence),
+          score: String(m.score || "").trim(),
+        };
+      })
+      .filter(function (m) {
+        return m && m.confidence >= 0.5 && !REACTIONS[m.label];
+      });
+
+    // The strongest plays that fit, shown in game order. Plays whose actions
+    // lie closer than APART ms may share footage, so only the stronger one
+    // plays. Time too short for a whole clip goes to the next play, its clip
+    // cut short.
+    var APART = 6000;
+    var budget = TOTAL - TITLE - END;
+    var ranked = moments.slice().sort(function (a, b) {
+      return b.rank - a.rank || b.confidence - a.confidence || a.action - b.action;
+    });
+    var chosen = [];
+    var used = 0;
+    // A vertical cut shows five plays.
+    var perClip = portrait ? Math.floor(budget / 5) : Infinity;
+    ranked.forEach(function (m) {
+      var room = budget - used;
+      if (room < 3000) return;
+      var overlaps = chosen.some(function (other) {
+        return Math.abs(m.action - other.action) < APART;
+      });
+      if (overlaps) return;
+      var wanted = Math.min(m.full, perClip);
+      var length = wanted <= room ? wanted : wanted - room <= 1500 || room >= 4000 ? room : 0;
+      if (length < 3000) return;
+      m.length = length;
+      chosen.push(m);
+      used += length;
+    });
+    chosen.sort(function (a, b) {
+      return a.action - b.action;
+    });
+    // Time the plays leave goes back to clips cut short, then to the cards.
+    var slack = budget - used;
+    chosen.forEach(function (m) {
+      var extra = Math.min(slack, m.full - m.length);
+      m.length += extra;
+      slack -= extra;
+    });
+    var titleLength = TITLE;
+    if (!portrait && slack > 0) {
+      var extra = Math.min(slack, 1500);
+      titleLength += extra;
+      slack -= extra;
+    }
+    var endLength = END + Math.max(0, slack);
+
+    // A card's background starts early enough to end before the next cut.
+    var calmStart = function (from, length) {
+      var next = cuts.filter(function (t) {
+        return t > from;
+      })[0];
+      var previous = cuts.filter(function (t) {
+        return t <= from;
+      });
+      var floor = previous.length ? previous[previous.length - 1] : 0;
+      if (next != null && from + length > next - CUT_LEAD) from = Math.max(floor, next - CUT_LEAD - length);
+      from = clamp(from, 0, Math.max(0, srcEnd - length));
+      var after = cuts.filter(function (t) {
+        return t > from;
+      })[0];
+      return { from: from, to: Math.min(srcEnd, from + length, after == null ? Infinity : after - CUT_LEAD) };
+    };
+
+    // Sound fades in and out over each wipe, as fadeMedia applies;
+    // data-length is the element's length in seconds.
+    var FADE = 0.25;
+    var fades = function (fadeIn, fadeOut, length) {
+      return ' data-fade-in="' + fadeIn + '" data-fade-out="' + fadeOut + '" data-length="' + length / 1000 + '"';
+    };
+    var video = function (from, to, style, muted, volume, fadeIn, fadeOut) {
+      return (
+        '<ef-video file-id="' + escape(source.file_id) + '" sourcein="' + Math.round(from) + 'ms" sourceout="' +
+        Math.round(to) + 'ms"' + (muted ? " mute" : fades(fadeIn || 0, fadeOut || 0, to - from)) +
+        (volume != null ? ' volume="' + volume + '"' : "") + ' style="' + style + '"></ef-video>'
+      );
+    };
+    var wipes = function (length, first, last) {
+      return (
+        (first ? "" : '<div class="wipe" style="animation:wipe-out ' + WIPE + 'ms cubic-bezier(.45,0,.55,1) 0ms 1 normal both"></div>') +
+        (last ? "" : '<div class="wipe" style="animation:wipe-in ' + WIPE + "ms cubic-bezier(.45,0,.55,1) " + (length - WIPE) + 'ms 1 normal both"></div>')
+      );
+    };
+    var chip = function (team) {
+      return '<span class="chip" style="background:' + team.color + ";color:" + team.ink + '">' + escape(team.short) + "</span>";
+    };
+    var bug = function (score) {
+      var parts = score.split(/[-:\u2013]/);
+      var middle = parts.length === 2 ? '<span class="score">' + escape(parts[0].trim()) + "</span><span class=\"score\">" + escape(parts[1].trim()) + "</span>" : '<span class="vs">vs</span>';
+      return '<div class="bug">' + chip(teams.light) + middle + chip(teams.dark) + "</div>";
+    };
+    var caption = function (m, length) {
+      var team = teams[m.team];
+      var label = LABELS[m.label] || "";
+      return (
+        '<div class="l3" style="animation:l3-in 380ms cubic-bezier(.2,.8,.2,1) 260ms 1 normal both,l3-out 280ms ease-in ' +
+        Math.max(900, length - 520) + 'ms 1 normal forwards">' +
+        '<div class="l3-head">' +
+        (team ? '<span class="l3-team" style="background:' + team.color + ";color:" + team.ink + '">' + escape(team.short) + "</span>" : "") +
+        (label ? '<span class="l3-play">' + escape(label.toUpperCase()) + "</span>" : "") +
+        "</div>" +
+        (m.text ? '<div class="l3-text">' + escape(m.text) + "</div>" : "") +
+        "</div>"
+      );
+    };
+
+    // The portrait band holds the framed clips between header and captions,
+    // over a blurred copy of the same clip.
+    var bandH = Math.round(W * shape);
+    var bandTop = Math.round(270 * u);
+    // A clip cut short loses its opening, so the finish stays.
+    var playClip = function (m, style, muted) {
+      return (
+        '<ef-video file-id="' + escape(m.file) + '" sourcein="' + (m.full - m.length) + 'ms" sourceout="' + m.full + 'ms"' +
+        (muted ? " mute" : fades(FADE, FADE, m.length)) + ' style="' + style + '"></ef-video>'
+      );
+    };
+    var coverW = Math.round(H / shape);
+
+    var segments = [];
+    if (!portrait) {
+      var opener = plan.opener || {};
+      var openFrom = clamp(Math.round(opener.start_ms), 0, srcEnd);
+      if (isNaN(openFrom)) openFrom = chosen.length ? Math.max(0, chosen[0].action - 10000 - titleLength) : 0;
+      var openRange = calmStart(openFrom, titleLength);
+      segments.push(
+        '<ef-timegroup mode="fixed" duration="' + titleLength + 'ms" class="seg">' +
+          video(openRange.from, openRange.to, "position:absolute;left:0;top:0;width:" + W + "px;height:" + H + "px;filter:blur(" + px(4) + ") brightness(0.5) saturate(1.1);transform:scale(1.04)", false, null, 0, FADE) +
+          '<div class="shade-title"></div>' +
+          '<div class="title">' +
+          '<div class="kicker" style="animation:rise 500ms cubic-bezier(.2,.8,.2,1) 120ms 1 normal both">Game highlights</div>' +
+          '<div class="teams" style="animation:rise 600ms cubic-bezier(.2,.8,.2,1) 260ms 1 normal both">' +
+          '<span class="team-name" style="border-color:' + teams.light.color + '">' + escape(teams.light.name) + "</span>" +
+          '<span class="team-vs">vs</span>' +
+          '<span class="team-name" style="border-color:' + teams.dark.color + '">' + escape(teams.dark.name) + "</span></div>" +
+          (detail ? '<div class="detail" style="animation:rise 600ms cubic-bezier(.2,.8,.2,1) 520ms 1 normal both">' + escape(detail) + "</div>" : "") +
+          "</div>" +
+          wipes(titleLength, true, false) +
+          "</ef-timegroup>"
+      );
+    }
+    chosen.forEach(function (m, i) {
+      var length = m.length;
+      var body;
+      if (portrait) {
+        body =
+          playClip(m, "position:absolute;left:" + Math.round((W - coverW) / 2) + "px;top:0;width:" + coverW + "px;height:" + H +
+            "px;filter:blur(" + px(36) + ") brightness(0.42) saturate(1.15);transform:scale(1.06)", true) +
+          '<div class="band" style="top:' + bandTop + "px;height:" + bandH + 'px">' +
+          playClip(m, "position:absolute;left:0;top:0;width:" + W + "px;height:" + bandH + "px", false) +
+          "</div>" +
+          '<div class="head">' +
+          '<div class="head-kicker">Highlights</div>' +
+          '<div class="head-teams">' + escape(teams.light.name) + ' <span class="head-vs">vs</span> ' + escape(teams.dark.name) + "</div>" +
+          (m.score ? bug(m.score) : "") +
+          "</div>" +
+          caption(m, length) +
+          (credit ? '<div class="corner">' + escape(credit.short) + "</div>" : "");
+      } else {
+        body =
+          playClip(m, "position:absolute;left:0;top:0;width:" + W + "px;height:" + H + "px", false) +
+          '<div class="shade-clip"></div>' +
+          bug(m.score) +
+          caption(m, length) +
+          (credit ? '<div class="corner">' + escape(credit.short) + "</div>" : "");
+      }
+      segments.push(
+        '<ef-timegroup mode="fixed" duration="' + length + 'ms" class="seg">' + body + wipes(length, portrait && i === 0, false) + "</ef-timegroup>"
+      );
+    });
+    var closer = plan.closer || {};
+    var closeFrom = clamp(Math.round(closer.start_ms), 0, srcEnd);
+    if (isNaN(closeFrom)) closeFrom = chosen.length ? chosen[chosen.length - 1].action + 4000 : 0;
+    var closeRange = calmStart(closeFrom, endLength);
+    segments.push(
+      '<ef-timegroup mode="fixed" duration="' + endLength + 'ms" class="seg">' +
+        video(closeRange.from, closeRange.to, portrait
+          ? "position:absolute;left:" + Math.round((W - H * (srcW / srcH)) / 2) + "px;top:0;width:" + Math.round(H * (srcW / srcH)) + "px;height:" + H + "px;filter:blur(" + px(10) + ") brightness(0.35)"
+          : "position:absolute;left:0;top:0;width:" + W + "px;height:" + H + "px;filter:blur(" + px(6) + ") brightness(0.35)", false, 0.35, FADE, 1) +
+        '<div class="end" style="animation:rise 600ms cubic-bezier(.2,.8,.2,1) 200ms 1 normal both">' +
+        '<div class="end-teams">' + escape(matchup) + "</div>" +
+        (detail ? '<div class="end-detail">' + escape(detail) + "</div>" : "") +
+        '<div class="end-rule"></div>' +
+        (credit
+          ? '<div class="end-credit">Footage: ' + escape(credit.work) + "<br>" + escape(credit.licence) + "</div>"
+          : "") +
+        '<div class="end-credit">' + (portrait ? "Cut, captioned and reframed by Editframe." : "Cut and captioned by Editframe.") +
+        " Not endorsed by the author or the teams.</div>" +
+        "</div>" +
+        wipes(endLength, chosen.length === 0, true) +
+        "</ef-timegroup>"
+    );
+
+    var fadeMedia = function () {
+      var apply = function () {
+        var media = document.querySelectorAll("ef-video[data-length]");
+        for (var n = 0; n < media.length; n++) {
+          var fadeIn = Number(media[n].getAttribute("data-fade-in"));
+          var fadeOut = Number(media[n].getAttribute("data-fade-out"));
+          var length = Number(media[n].getAttribute("data-length"));
+          media[n].volumeAtTime = (function (fadeIn, fadeOut, length) {
+            return function (t) {
+              return Math.max(0, Math.min(1, fadeIn > 0 ? t / fadeIn : 1, fadeOut > 0 ? (length - t) / fadeOut : 1));
+            };
+          })(fadeIn, fadeOut, length);
+        }
+      };
+      apply();
+      if (window.customElements) customElements.whenDefined("ef-video").then(apply);
+    };
+    var font = "'Noto Sans','DejaVu Sans',Arial,sans-serif";
+    var accent = "#ffd34d";
+    document.write(
+      "<style>" +
+        ".root{position:relative;display:block;width:" + W + "px;height:" + H + "px;overflow:hidden;background:" +
+        (portrait ? "linear-gradient(160deg,#10131c 0%,#0a0c12 55%,#141826 100%)" : "#05060a") + ";font-family:" + font + ";color:#fff}" +
+        ".layer,.seg{position:absolute;left:0;top:0;width:" + W + "px;height:" + H + "px;overflow:hidden}" +
+        ".shade-title{position:absolute;inset:0;background:radial-gradient(ellipse at 50% 55%,rgba(0,0,0,0.15) 0%,rgba(0,0,0,0.6) 100%)}" +
+        ".shade-clip{position:absolute;left:0;right:0;bottom:0;height:" + px(230) + ";background:linear-gradient(180deg,rgba(0,0,0,0) 0%,rgba(0,0,0,0.55) 100%)}" +
+        ".title{position:absolute;left:0;right:0;top:" + px(220) + ";text-align:center}" +
+        ".kicker{display:inline-block;padding:" + px(6) + " " + px(16) + ";background:" + accent + ";color:#0b0d12;font-size:" + px(20) + ";font-weight:800;letter-spacing:" + px(4) + ";text-transform:uppercase}" +
+        ".teams{margin-top:" + px(26) + ";font-size:" + px(66) + ";font-weight:900;letter-spacing:" + px(-1) + ";text-transform:uppercase;line-height:1.1}" +
+        ".team-name{display:inline-block;padding-bottom:" + px(8) + ";border-bottom:" + px(8) + " solid}" +
+        ".team-vs{display:inline-block;margin:0 " + px(26) + ";font-size:" + px(34) + ";font-weight:600;color:rgba(255,255,255,0.75);vertical-align:" + px(14) + ";text-transform:lowercase}" +
+        ".detail{margin-top:" + px(26) + ";font-size:" + px(24) + ";font-weight:600;color:rgba(255,255,255,0.88)}" +
+        ".bug{position:absolute;left:" + px(portrait ? 0 : 36) + ";top:" + px(portrait ? 0 : 30) + ";display:flex;align-items:stretch;height:" + px(portrait ? 64 : 40) + ";background:rgba(8,10,16,0.82);border-radius:" + px(6) + ";overflow:hidden;box-shadow:0 " + px(6) + " " + px(20) + " rgba(0,0,0,0.35)}" +
+        (portrait ? ".head .bug{position:relative;display:inline-flex;margin-top:" + px(26) + "}" : "") +
+        ".chip{display:flex;align-items:center;padding:0 " + px(portrait ? 20 : 14) + ";font-size:" + px(portrait ? 30 : 18) + ";font-weight:900;letter-spacing:" + px(1) + "}" +
+        ".vs,.score{display:flex;align-items:center;padding:0 " + px(portrait ? 20 : 12) + ";font-size:" + px(portrait ? 30 : 18) + ";font-weight:800;color:#fff}" +
+        ".vs{font-weight:600;color:rgba(255,255,255,0.7);font-size:" + px(portrait ? 24 : 15) + "}" +
+        ".l3{position:absolute;left:" + px(portrait ? 60 : 40) + ";right:" + px(portrait ? 60 : 300) + ";" +
+        (portrait ? "top:" + (bandTop + bandH + Math.round(26 * u)) + "px" : "bottom:" + px(40)) + "}" +
+        ".l3-head{display:flex;gap:0}" +
+        ".l3-team,.l3-play{display:inline-block;padding:" + px(portrait ? 10 : 6) + " " + px(portrait ? 20 : 14) + ";font-size:" + px(portrait ? 32 : 19) + ";font-weight:900;letter-spacing:" + px(2) + "}" +
+        ".l3-play{background:#ffffff;color:#0b0d12}" +
+        ".l3-text{display:inline-block;margin-top:" + px(portrait ? 12 : 8) + ";padding:" + px(portrait ? 12 : 10) + " " + px(portrait ? 20 : 16) + ";background:rgba(8,10,16,0.86);font-size:" + px(portrait ? 40 : 28) + ";font-weight:700;line-height:1.2}" +
+        ".corner{position:absolute;right:" + px(portrait ? 40 : 28) + ";" + (portrait ? "top:" + px(70) : "top:" + px(30)) + ";padding:" + px(4) + " " + px(10) + ";border-radius:" + px(4) + ";background:rgba(8,10,16,0.62);font-size:" + px(portrait ? 24 : 14) + ";font-weight:600;color:rgba(255,255,255,0.9)}" +
+        ".band{position:absolute;left:0;width:" + W + "px;overflow:hidden;box-shadow:0 0 " + px(60) + " rgba(0,0,0,0.6)}" +
+        ".head{position:absolute;left:" + px(60) + ";right:" + px(60) + ";top:" + px(60) + "}" +
+        ".head-kicker{display:inline-block;padding:" + px(8) + " " + px(18) + ";background:" + accent + ";color:#0b0d12;font-size:" + px(26) + ";font-weight:800;letter-spacing:" + px(4) + ";text-transform:uppercase}" +
+        ".head-teams{margin-top:" + px(18) + ";font-size:" + px(56) + ";font-weight:900;text-transform:uppercase;line-height:1.08;letter-spacing:" + px(-1) + "}" +
+        ".head-vs{font-size:" + px(32) + ";font-weight:600;color:rgba(255,255,255,0.7);text-transform:lowercase}" +
+        ".wipe{position:absolute;top:0;left:" + Math.round(-0.35 * W) + "px;width:" + Math.round(1.7 * W) + "px;height:" + H + "px;transform:translateX(-140%) skewX(-16deg);" +
+        "background:linear-gradient(90deg," + teams.dark.color + " 0%," + teams.dark.color + " 18%," + accent + " 18%," + accent + " 82%," + teams.light.color + " 82%," + teams.light.color + " 100%)}" +
+        ".end{position:absolute;left:" + px(portrait ? 70 : 120) + ";right:" + px(portrait ? 70 : 120) + ";top:" + px(portrait ? 560 : 150) + ";text-align:center}" +
+        ".end-teams{font-size:" + px(portrait ? 64 : 48) + ";font-weight:900;text-transform:uppercase;letter-spacing:" + px(-1) + ";line-height:1.1}" +
+        ".end-detail{margin-top:" + px(14) + ";font-size:" + px(portrait ? 30 : 22) + ";font-weight:600;color:rgba(255,255,255,0.85)}" +
+        ".end-rule{margin:" + px(34) + " auto " + px(28) + ";width:" + px(120) + ";height:" + px(6) + ";background:" + accent + "}" +
+        ".end-credit{margin-top:" + px(12) + ";font-size:" + px(portrait ? 28 : 18) + ";line-height:1.45;color:rgba(255,255,255,0.86)}" +
+        "@keyframes wipe-in{0%{transform:translateX(-140%) skewX(-16deg)}100%{transform:translateX(0%) skewX(-16deg)}}" +
+        "@keyframes wipe-out{0%{transform:translateX(0%) skewX(-16deg)}100%{transform:translateX(140%) skewX(-16deg)}}" +
+        "@keyframes l3-in{0%{transform:translateX(" + px(-40) + ");opacity:0}100%{transform:translateX(0);opacity:1}}" +
+        "@keyframes l3-out{0%{opacity:1}100%{opacity:0}}" +
+        "@keyframes rise{0%{transform:translateY(" + px(24) + ");opacity:0}100%{transform:translateY(0);opacity:1}}" +
+      "</style>" +
+      '<ef-timegroup mode="fixed" duration="' + TOTAL + 'ms" class="root">' +
+        '<ef-timegroup mode="sequence" class="layer">' + segments.join("") + "</ef-timegroup>" +
+      "</ef-timegroup>" +
+      "<script>(" + fadeMedia.toString() + ")();<\/script>"
+    );
+  })();
+</script>

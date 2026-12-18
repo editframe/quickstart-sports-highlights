@@ -1,0 +1,529 @@
+<script>
+  // Cuts one play into a clip from the plan planClip makes of the motion
+  // marks in the play's span. A landscape render shows the whole frame; a
+  // portrait render shows a full-height window of the source, of the
+  // render's shape, that follows the ball, else the players, from the detect
+  // step's boxes in the span. A play without duration_ms renders as long as
+  // its clip, and the reels read that length from the render.
+  (function () {
+    var data = window.RENDER_DATA || {};
+    var source = data.source || {};
+    var steps = data.steps || {};
+    var play = data.item || {};
+    var portrait = window.innerHeight > window.innerWidth;
+    var W = window.innerWidth || (portrait ? 1080 : 1280);
+    var H = window.innerHeight || Math.round(W * (portrait ? 5 / 4 : 9 / 16));
+    var srcW = source.width || 1280;
+    var srcH = source.height || 720;
+    var srcEnd = source.duration_ms || 1e9;
+    var clamp = function (value, low, high) {
+      return Math.min(high, Math.max(low, value));
+    };
+    var escape = function (text) {
+      return String(text == null ? "" : text).replace(/[&<>"']/g, function (c) {
+        return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+      });
+    };
+    var start = clamp(Math.round(play.start_ms) || 0, 0, srcEnd);
+    var end = clamp(Math.max(start + 1000, Math.round(play.end_ms) || start + 6000), 0, srcEnd);
+    var action = Math.round(play.action_ms);
+    if (!(action >= start && action <= end)) action = Math.round(start + 0.65 * (end - start));
+    // A clip lasts at most CLIP ms, or the play's duration_ms when it has one.
+    var CLIP = 6000;
+    var fixed = Math.round(Number(play.duration_ms)) > 0;
+    var L = fixed ? Math.round(Number(play.duration_ms)) : CLIP;
+
+    // Plans a play's clip of at most L ms from the motion marks in its span,
+    // the changed frames: the live shot that holds the action or, when the
+    // source shows the action only as a slow-motion replay, that replay muted
+    // at the rate that restores real speed, after the live build-up when the
+    // source shows one. Shot changes of at least REAL_CUT are camera cuts,
+    // which can trail the first frame of the new shot by a couple of frames,
+    // hence CUT_LEAD. Slow motion repeats frames, so in a replay changed
+    // frames are never adjacent. build is where the moments step saw the
+    // play's build-up start.
+    var planClip = function (annotations, start, end, action, L, build) {
+      var REAL_CUT = 0.2;
+      var CUT_LEAD = 160;
+      var NEIGHBOUR = 1200;
+      var bound = function (value, low, high) {
+        return Math.min(high, Math.max(low, value));
+      };
+      var marks = (annotations || [])
+        .filter(function (a) {
+          return a && (a.kind === "scene.cut" || a.kind === "scene.change") && a.start_ms >= start && a.start_ms <= end;
+        })
+        .map(function (a) {
+          return { t: Math.round(a.start_ms), score: a.confidence == null ? 1 : Number(a.confidence), cut: a.kind === "scene.cut" };
+        })
+        .sort(function (a, b) {
+          return a.t - b.t;
+        });
+      var cuts = marks
+        .filter(function (m) {
+          return m.cut && m.score >= REAL_CUT;
+        })
+        .map(function (m) {
+          return m.t;
+        });
+      // Each second is slow, live or unknown, from the gaps between marks in
+      // the two seconds around it. A repeated or blended frame can still
+      // register as a change, so slow motion tolerates some adjacent ones;
+      // live footage changes nearly every frame.
+      var paceAt = function (ms) {
+        var s = Math.floor(ms / 1000);
+        var n = 0;
+        var near = 0;
+        for (var g = 1; g < marks.length; g++) {
+          var gap = marks[g].t - marks[g - 1].t;
+          var t = marks[g].t / 1000;
+          if (gap >= 1000 || t < s - 0.5 || t >= s + 1.5) continue;
+          n++;
+          if (gap <= 50) near++;
+        }
+        return n >= 4 && near <= 0.25 * n ? "slow" : n >= 4 && near / n >= 0.3 ? "live" : "unknown";
+      };
+      var around = [-1000, 0, 1000].map(function (d) {
+        return paceAt(action + d);
+      });
+      var changed = marks.filter(function (m) {
+        return m.t >= action - 2000 && m.t <= action + 1000;
+      }).length;
+      // Footage that hardly changes around the action could be a still live
+      // shot or a still replay; it plays at its own speed.
+      var still = changed < 3;
+      var slow =
+        !still &&
+        around.filter(function (p) {
+          return p === "slow";
+        }).length >= 2;
+      var differs = function (ms) {
+        var p = paceAt(ms);
+        return slow ? p === "live" : p === "slow";
+      };
+      // The shot that holds the action, at the action's speed: cuts and two
+      // seconds in a row at the other speed end it; one is noise.
+      var lo = start;
+      var hi = end - CUT_LEAD;
+      cuts.forEach(function (c) {
+        if (c <= action - 1000) lo = Math.max(lo, c);
+        if (c >= action + 600) hi = Math.min(hi, c - CUT_LEAD);
+      });
+      var shotStart = lo;
+      for (var t1 = action; t1 - 1000 > lo; t1 -= 500) {
+        if (differs(t1) && differs(t1 - 1000)) {
+          lo = Math.min(action, t1 + 500);
+          break;
+        }
+      }
+      for (var t2 = action; t2 + 1000 < hi; t2 += 500) {
+        if (differs(t2) && differs(t2 + 1000)) {
+          hi = Math.max(action, t2 - 500);
+          break;
+        }
+      }
+      if (!slow) {
+        // About 55% of the clip before the action. A shot too short for the
+        // clip starts earlier, in the previous shot, for at least NEIGHBOUR
+        // ms so the cut does not flash, when that shot is live and in the
+        // span; otherwise the clip is the shot alone.
+        var from = Math.round(action - 0.55 * L);
+        var to;
+        if (hi - lo >= L) {
+          from = bound(from, lo, hi - L);
+          to = from + L;
+        } else {
+          var extend = Math.max(L - (hi - lo), NEIGHBOUR);
+          if (!differs(lo - 600) && lo - extend >= start && lo - extend + L >= action + 1500) {
+            from = lo - extend;
+            to = from + L;
+          } else {
+            from = lo;
+            to = Math.min(hi, lo + L);
+          }
+        }
+        from = Math.round(from);
+        to = Math.round(to);
+        return { parts: [{ from: from, to: to, rate: 1 }], rate: 1, mute: false, length: to - from, slow: false, still: still };
+      }
+      // Slow motion plays at REPLAY_RATE times its recorded speed. How many
+      // frames repeat depends on the frame rate the footage was shot at, so
+      // repeats cannot tell the speed: replays of this recording repeat each
+      // image for 2.5 frames, yet the venue clock in them runs at a quarter of
+      // real speed. The footage before a replay is another shot, so a short
+      // replay makes a short clip rather than one padded with unrelated
+      // footage.
+      var REPLAY_RATE = 4;
+      var rate = REPLAY_RATE;
+      // A recording often slows a shot down for the finish without a cut.
+      // The live build-up before that switch then leads in at its own
+      // speed, when the slowed finish from the switch to TAIL ms after the
+      // action fits the clip beside at least LEAD_MIN ms of it. The switch
+      // is the last changed frame before frames start repeating.
+      var LEAD_MIN = 800;
+      var LEAD_MAX = 3500;
+      var TAIL = 2500;
+      var ramp = null;
+      for (var r = 0; r + 4 < marks.length && lo - shotStart >= LEAD_MIN; r++) {
+        if (marks[r].t < lo - 1500 || marks[r].t > Math.min(lo + 1500, action)) continue;
+        var repeats = true;
+        for (var q = r; q < r + 4; q++) {
+          var jump = marks[q + 1].t - marks[q].t;
+          if (jump < 80 || jump > 200) repeats = false;
+        }
+        if (repeats) {
+          ramp = marks[r].t;
+          break;
+        }
+      }
+      if (ramp != null && ramp - shotStart >= LEAD_MIN) {
+        var finish = Math.floor((Math.min(hi, action + TAIL * rate) - ramp) / rate);
+        if (finish > 0 && finish <= L - LEAD_MIN) {
+          var lead = Math.min(ramp - shotStart, L - finish, LEAD_MAX);
+          var through = ramp + Math.round(finish * rate);
+          return {
+            parts: [
+              { from: ramp - lead, to: ramp, rate: 1 },
+              { from: ramp, to: through, rate: rate },
+            ],
+            rate: rate,
+            mute: true,
+            length: lead + finish,
+            slow: true,
+            still: still,
+          };
+        }
+      }
+      var length = Math.floor(Math.min(L, (hi - lo) / rate));
+      var span = Math.round(length * rate);
+      var at = bound(Math.round(action - 0.55 * span), lo, hi - span);
+      var replay = { from: at, to: at + span, rate: rate };
+      // A replay that opens on a cut, from its start, follows the live
+      // footage of its build-up when the moments step marks the build-up
+      // there, in live footage of the span with no other cut. One cut can
+      // score twice a few frames apart.
+      var SAME_CUT = 500;
+      var cutAt = cuts.filter(function (c) {
+        return c <= lo && c >= lo - SAME_CUT;
+      })[0];
+      var liveEnd = cutAt - CUT_LEAD;
+      var leadFrom = Math.max(build, liveEnd - Math.min(LEAD_MAX, L - length), start);
+      var liveBefore =
+        cutAt != null &&
+        cuts.indexOf(lo) >= 0 &&
+        at - lo <= 40 &&
+        liveEnd - leadFrom >= LEAD_MIN &&
+        build < liveEnd &&
+        !cuts.some(function (c) {
+          return c > leadFrom && c < cutAt;
+        });
+      for (var b = leadFrom; liveBefore && b < liveEnd; b += 500) {
+        if (paceAt(b) === "slow") liveBefore = false;
+      }
+      if (liveBefore) {
+        return {
+          parts: [{ from: leadFrom, to: liveEnd, rate: 1 }, replay],
+          rate: rate,
+          mute: true,
+          length: liveEnd - leadFrom + length,
+          slow: true,
+          still: still,
+        };
+      }
+      return { parts: [replay], rate: rate, mute: true, length: length, slow: true, still: still };
+    };
+
+    var build = Math.round(Number(play.build_up_ms));
+    var clip = planClip(steps.motion && steps.motion.annotations, start, end, action, L, build >= 0 ? build : Infinity);
+    var parts = clip.parts.map(function (part) {
+      return { from: part.from, to: part.to, rate: part.rate, length: Math.round((part.to - part.from) / part.rate) };
+    });
+    clip.length = parts.reduce(function (sum, part) {
+      return sum + part.length;
+    }, 0);
+    var from = parts[0].from;
+    var to = parts[parts.length - 1].to;
+    var length = fixed ? L : clip.length;
+    var root =
+      '<ef-timegroup mode="fixed" duration="' + length + 'ms" style="position:relative;display:block;width:' + W + "px;height:" + H + 'px;overflow:hidden;background:#0a0c12">';
+    // A replay's soundtrack is music, which the restored speed would rush, so
+    // it plays from the replay's start at its normal tempo. A clip of several
+    // parts plays them in sequence, each for its own length.
+    var video = function (part, style, muted) {
+      return (
+        '<ef-video file-id="' + escape(source.file_id) + '" sourcein="' + part.from + 'ms" sourceout="' + part.to + 'ms"' +
+        (part.rate !== 1 ? ' playback-rate="' + part.rate + '"' : "") + (clip.mute || muted ? " mute" : "") +
+        ' style="position:absolute;' + style + '"></ef-video>'
+      );
+    };
+    var picture = function (style, muted) {
+      if (parts.length === 1) return video(parts[0], style, muted);
+      return (
+        '<ef-timegroup mode="sequence" style="position:absolute;display:block;overflow:hidden;' + style + '">' +
+        parts
+          .map(function (part) {
+            return (
+              '<ef-timegroup mode="fixed" duration="' + part.length + 'ms" style="position:absolute;display:block;left:0;top:0;width:100%;height:100%">' +
+              video(part, "left:0;top:0;width:100%;height:100%", muted) +
+              "</ef-timegroup>"
+            );
+          })
+          .join("") +
+        "</ef-timegroup>"
+      );
+    };
+    var sound = clip.mute ? '<ef-audio file-id="' + escape(source.file_id) + '" sourcein="' + from + 'ms" sourceout="' + (from + clip.length) + 'ms"></ef-audio>' : "";
+    if (!portrait) {
+      document.write(root + picture("left:0;top:0;width:" + W + "px;height:" + H + "px") + sound + "</ef-timegroup>");
+      return;
+    }
+    // The clip's place in the source over time; its last frame holds to the
+    // end of a longer render.
+    var sourceAt = function (time) {
+      var left = Math.min(time, clip.length);
+      for (var p = 0; p < parts.length; p++) {
+        if (left <= parts[p].length || p === parts.length - 1) return parts[p].from + Math.min(left, parts[p].length) * parts[p].rate;
+        left -= parts[p].length;
+      }
+      return to;
+    };
+
+    // Boxes by frame time. On-court players are people tall enough to be on
+    // the floor, with their feet below the far stands.
+    var frames = {};
+    ((steps.detect && steps.detect.annotations) || []).forEach(function (a) {
+      var box = a && a.kind === "object" && a.keyframes && a.keyframes[0];
+      if (!box) return;
+      var frame = (frames[box.t_ms] = frames[box.t_ms] || { balls: [], players: [] });
+      var label = String(a.label || "").toLowerCase();
+      if ((label === "sports ball" || label === "basketball") && box.w >= 0.008 && box.w <= 0.05) {
+        frame.balls.push({ x: box.x + box.w / 2, y: box.y + box.h / 2, score: a.confidence });
+      } else if (label === "person" && box.h >= 0.08 && box.h < 0.75 && box.y + box.h >= 0.45) {
+        frame.players.push({ x0: box.x, x1: box.x + box.w, y0: box.y, y1: box.y + box.h });
+      }
+    });
+    var times = Object.keys(frames)
+      .map(Number)
+      .filter(function (time) {
+        return time >= from - 1000 && time <= to + 1000;
+      })
+      .sort(function (a, b) {
+        return a - b;
+      });
+
+    // The ball: the best path through each frame's candidates, or no ball,
+    // which rewards confident boxes held by a player or in the air above the
+    // players, and penalises jumps no pass could make. Balls on a rack or a
+    // bench sit apart from the players and rarely win.
+    var held = function (ball, players) {
+      return players.some(function (p) {
+        return ball.x >= p.x0 - 0.02 && ball.x <= p.x1 + 0.02 && ball.y >= p.y0 - 0.12 && ball.y <= p.y1;
+      });
+    };
+    // A box no other box near it in time agrees with is likely a false ball,
+    // as is one on the sideline at the frame's edge, below the court, and one
+    // that keeps its height over several frames, which a print on the boards
+    // does as the camera pans and a ball in play does not.
+    var level = function (ball, time) {
+      return times.filter(function (other) {
+        if (other === time || Math.abs(other - time) > 2250) return false;
+        return frames[other].balls.some(function (b) {
+          return Math.abs(b.y - ball.y) <= 0.015 && Math.abs(b.x - ball.x) <= 0.25;
+        });
+      }).length >= 3;
+    };
+    var supported = function (ball, time) {
+      return times.some(function (other) {
+        if (other === time || Math.abs(other - time) > 1500) return false;
+        return frames[other].balls.some(function (b) {
+          return Math.abs(b.x - ball.x) <= 0.12 + (0.15 * Math.abs(other - time)) / 500;
+        });
+      });
+    };
+    var NO_BALL = 0.25;
+    var layers = times.map(function (time) {
+      var players = frames[time].players;
+      return {
+        t: time,
+        states: frames[time].balls
+          .map(function (b) {
+            return {
+              x: b.x,
+              y: b.y,
+              gain:
+                b.score + (held(b, players) ? 0.3 : 0) + (b.y < 0.35 ? 0.1 : 0) - (supported(b, time) ? 0 : 0.35) -
+                (b.y > 0.85 || b.x < 0.03 || b.x > 0.97 ? 0.4 : 0) -
+                (level(b, time) ? 0.5 : 0),
+            };
+          })
+          .concat([{ none: true, gain: NO_BALL }]),
+      };
+    });
+    layers.forEach(function (layer, i) {
+      layer.states.forEach(function (state) {
+        state.total = state.gain;
+        state.from = null;
+        if (i === 0) return;
+        var previous = layers[i - 1];
+        var dt = Math.max(1, layer.t - previous.t);
+        previous.states.forEach(function (prior, k) {
+          var cost = !state.none && !prior.none ? 3 * Math.max(0, Math.abs(state.x - prior.x) - (0.15 * dt) / 500) : 0;
+          var total = prior.total + state.gain - cost;
+          if (state.from == null || total > state.total) {
+            state.total = total;
+            state.from = k;
+          }
+        });
+      });
+    });
+    var ball = [];
+    if (layers.length) {
+      var top = layers[layers.length - 1].states;
+      var at = 0;
+      top.forEach(function (state, k) {
+        if (state.total > top[at].total) at = k;
+      });
+      for (var i = layers.length - 1; i >= 0; i--) {
+        var state = layers[i].states[at];
+        if (!state.none) ball.unshift({ t: layers[i].t, x: state.x });
+        at = state.from == null ? 0 : state.from;
+      }
+    }
+    var ballAt = function (time) {
+      var before = null;
+      var after = null;
+      ball.forEach(function (b) {
+        if (b.t <= time) before = b;
+        if (b.t >= time && !after) after = b;
+      });
+      if (before && after && after.t - before.t <= 2500) {
+        return after.t === before.t ? before.x : before.x + ((after.x - before.x) * (time - before.t)) / (after.t - before.t);
+      }
+      if (before && time - before.t <= 1000) return before.x;
+      if (after && after.t - time <= 1000) return after.x;
+      return null;
+    };
+    var playersAt = function (time) {
+      var nearest = null;
+      times.forEach(function (candidate) {
+        if (Math.abs(candidate - time) <= 260 && frames[candidate].players.length >= 3) nearest = candidate;
+      });
+      if (nearest == null) return null;
+      var xs = frames[nearest].players
+        .map(function (p) {
+          return (p.x0 + p.x1) / 2;
+        })
+        .sort(function (a, b) {
+          return a - b;
+        });
+      return xs[Math.floor(xs.length / 2)];
+    };
+    // The moments step's estimate, for frames where the boxes say nothing:
+    // after the action, with no box showing the ball nearby, the window
+    // heads for the basket.
+    var basket = Number(play.basket_x);
+    var prior = function (time) {
+      var x = Number(time < action - 1500 ? play.focus_start : play.focus_action);
+      return isNaN(x) ? null : clamp(x, 0, 1);
+    };
+    var seen = function (time) {
+      return ball.some(function (b) {
+        return Math.abs(b.t - time) <= 750 * clip.rate;
+      });
+    };
+    // The path is sampled in the clip's time.
+    var STEP = 250;
+    var path = [];
+    for (var tp = 0; tp <= length + STEP; tp += STEP) {
+      var src = sourceAt(Math.min(tp, length));
+      var x = null;
+      if (src >= action + 500 && !isNaN(basket) && !seen(src)) x = clamp(basket, 0, 1);
+      if (x == null) x = ballAt(src);
+      if (x == null) x = playersAt(src);
+      if (x == null) x = prior(src);
+      path.push({ t: Math.min(tp, length), x: x });
+    }
+    var known = path.filter(function (p) {
+      return p.x != null;
+    });
+    path.forEach(function (p) {
+      if (p.x != null) return;
+      var nearest = known.slice().sort(function (a, b) {
+        return Math.abs(a.t - p.t) - Math.abs(b.t - p.t);
+      })[0];
+      p.x = nearest ? nearest.x : 0.5;
+    });
+    // Smoothed over half a second and led by a quarter second, so the window
+    // arrives with the ball; its speed is bounded so it glides.
+    var smooth = path.map(function (p, k) {
+      var near = path.slice(Math.max(0, k - 1), k + 2);
+      var mean = near.reduce(function (sum, q) {
+        return sum + q.x;
+      }, 0) / near.length;
+      return { t: p.t, x: (mean * 2 + path[Math.min(path.length - 1, k + 1)].x) / 3 };
+    });
+    // The window shows at least the share of the source's width a
+    // full-height window shows, and enough to hold the ball, the shooter
+    // and the basket from the build-up to the shot, which a long shot spreads
+    // across the court; through that time it keeps them all in view. A wider
+    // window sits letterboxed over a blurred copy of the clip. One that would
+    // show at least WHOLE of the width shows all of it: the positions it
+    // holds in view can be off by more than MARGIN, which would lose a
+    // shooter or a basket at the frame's edge.
+    var LEAD = 3500;
+    var MARGIN = 0.08;
+    var WHOLE = 0.8;
+    var building = function (time) {
+      return time >= action - LEAD * clip.rate && time <= action + 500 * clip.rate;
+    };
+    var spread = [];
+    ball.forEach(function (b) {
+      if (building(b.t)) spread.push(b.x);
+    });
+    [play.focus_start, play.focus_action, play.basket_x].forEach(function (value) {
+      if (value != null && value !== "" && !isNaN(Number(value))) spread.push(clamp(Number(value), 0, 1));
+    });
+    var lowX = Math.min.apply(null, spread.concat([1]));
+    var highX = Math.max.apply(null, spread.concat([0]));
+    var least = (W * srcH) / (H * srcW);
+    var share = clamp(highX - lowX + 2 * MARGIN, least, 1);
+    if (share >= WHOLE) share = 1;
+    var vw = Math.round(W / share);
+    var vh = Math.round((vw * srcH) / srcW);
+    var top = Math.round((H - vh) / 2);
+    var holdLow = highX + MARGIN - share / 2;
+    var holdHigh = lowX - MARGIN + share / 2;
+    var offset = function (value) {
+      return clamp(W / 2 - value * vw, W - vw, 0);
+    };
+    var maxSpeed = (1.1 * W) / 1000;
+    var moves = [];
+    smooth.forEach(function (p) {
+      var x = p.x;
+      if (spread.length && building(sourceAt(p.t))) x = holdLow <= holdHigh ? clamp(x, holdLow, holdHigh) : (lowX + highX) / 2;
+      var target = offset(x);
+      if (!moves.length) return moves.push({ t: p.t, left: target });
+      var previous = moves[moves.length - 1];
+      if (p.t <= previous.t) return;
+      var limit = maxSpeed * (p.t - previous.t);
+      moves.push({ t: p.t, left: previous.left + clamp(target - previous.left, -limit, limit) });
+    });
+    var keyframes = moves
+      .map(function (m) {
+        return ((m.t / length) * 100).toFixed(2) + "%{transform:translateX(" + Math.round(m.left) + "px)}";
+      })
+      .join("");
+    document.write(
+      "<style>@keyframes follow{" + keyframes + "}</style>" +
+      root +
+        (vh < H
+          ? picture("left:" + Math.round((W - (H * srcW) / srcH) / 2) + "px;top:0;width:" + Math.round((H * srcW) / srcH) + "px;height:" + H + "px;filter:blur(24px) brightness(0.45)", true)
+          : "") +
+        '<div style="position:absolute;left:0;top:' + top + "px;width:" + vw + "px;height:" + vh + "px;animation:follow " + length + 'ms linear 0ms 1 normal both">' +
+          picture("left:0;top:0;width:" + vw + "px;height:" + vh + "px") +
+        "</div>" +
+        sound +
+      "</ef-timegroup>"
+    );
+  })();
+</script>

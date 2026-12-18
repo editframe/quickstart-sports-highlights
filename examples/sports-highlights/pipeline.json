@@ -1,0 +1,383 @@
+{
+  "steps": {
+    "probe": {
+      "type": "probe"
+    },
+    "transcript": {
+      "type": "transcribe",
+      "needs": [
+        "probe"
+      ],
+      "with": {
+        "language": "auto"
+      }
+    },
+    "scenes": {
+      "type": "detect_scenes",
+      "needs": [
+        "probe"
+      ],
+      "with": {
+        "threshold": 0.2
+      }
+    },
+    "motion": {
+      "type": "detect_scenes",
+      "needs": [
+        "probe"
+      ],
+      "granularity": {
+        "mode": "segment",
+        "window_ms": 30000
+      },
+      "with": {
+        "threshold": 0.01
+      }
+    },
+    "frames": {
+      "type": "sample_frames",
+      "needs": [
+        "probe"
+      ],
+      "granularity": {
+        "mode": "segment",
+        "window_ms": 30000
+      },
+      "with": {
+        "every_ms": 750
+      }
+    },
+    "detect": {
+      "type": "model",
+      "needs": [
+        "frames"
+      ],
+      "granularity": {
+        "mode": "segment",
+        "window_ms": 30000
+      },
+      "with": {
+        "provider": "huggingface",
+        "model": "onnx-community/dfine_l_obj2coco_e25-ONNX",
+        "task": "object-detection",
+        "revision": "60e6123fe13da26a6e1dafc9d608ddeb5c393dcc",
+        "min_confidence": 0.4
+      }
+    },
+    "moments": {
+      "type": "llm",
+      "needs": [
+        "transcript",
+        "scenes"
+      ],
+      "with": {
+        "provider": "google",
+        "model": "gemini-4-carbon",
+        "attach_video": true,
+        "max_frames": 0,
+        "max_input_tokens": 400000,
+        "include": [
+          "transcript",
+          "scenes"
+        ],
+        "instructions": "You are the video editor of an amateur sports club, cutting the highlight reel of a game from the club's own recording. The input is a game recording from a courtside camera with the natural sound of the venue. Watch and listen to all of it. The transcript (speech.word annotations) holds any announcer or commentary; it may be empty or hold words misheard from crowd noise, so trust what you see and hear over it. The scene.cut annotations mark camera cuts and edits; each cut happens at its start_ms.\n\nLive play and replays. Some recordings are already edited: a play is shown live, at normal speed with the sound of the venue, and then repeated as a replay, often in slow motion, with music or without crowd sound, sometimes after a transition. Each replay repeats a play shown live just before it.\n\nFind every moment a club would put in its highlight reel:\n- Scoring plays where you can see the ball go in: three-pointers, drives and lay-ups, jump shots, put-backs, and-ones, fast breaks, buzzer beaters; in football, goals.\n- Defensive plays where a defender clearly wins the ball: a block that touches the ball, a steal, a charge taken; in football, a save. A missed shot or a contested miss is not a block.\n- Reactions: the bench or the crowd erupting right after a big play. Include at most two, and only when they are emotional.\nSkip warm-ups, introductions, timeouts, free throws (unless they decide the game), dead balls, substitutions, missed shots and any play whose outcome you cannot see. Never invent a moment. Include every made basket or goal of either team that the footage shows, so the reel can show both teams: a recording one club edited often favours it, so check the shirts of the scorer on every made basket and list the other team's too. Never pad the list with routine plays. A basket counts only when you see the ball drop through the net: after a make the other team inbounds the ball from behind the baseline, after a miss a player rebounds it. A foul on a missed shot is not an and-one. A shot that misses and a team-mate's score on the rebound right after are one moment, a put-back, timed on the shot that goes in.\n\nChoose plays a fan can follow from the build-up to the ball dropping through the net. Rank a play lower when its footage starts only as the shot is taken, or the camera loses the basket as the ball goes in, and leave it out when the recording has enough other plays.\n\nList 10 to 14 moments when the recording has them (fewer for a short clip), in the order they happen, each play once. Time a moment on its live footage whenever the live play is visible, even when the live shot is short or the camera is far away; when you can place a play only on its replay, time it on the replay.\n\nTiming, in milliseconds of the input video. Be as exact as you can; check each time against the video at normal speed.\n- action_ms: the instant of the decisive action: the ball dropping through the net (for a put-back, the put-back's), the block, the steal, the save, or the peak of a reaction.\n- start_ms: exactly action_ms - 20000, or 0 when that is negative, and end_ms: exactly action_ms + 4000. The editing template picks the clip's footage in that span from the recording's frame changes, so moments may overlap.\n\nFor each moment give:\n- kind: \"highlight\".\n- name: a short lowercase slug such as \"q1-three-14\".\n- label: the play type, exactly as it happened: a finish at the rim off a drive, cut or lob is a layup; a one-handed shot lofted over defenders from the lane is a floater; jump_shot is a shot taken in a jump away from the basket.\n- team: \"light\" for the team in the lighter shirts, \"dark\" for the team in the darker shirts, \"none\" for a neutral moment.\n- text: a caption of at most 56 characters in sentence case that says what happens, such as \"Guard drives baseline for the lay-up\". Describe the player by role (guard, wing, forward, center); give no jersey numbers, which are rarely legible at the recording's distance, and never name players. Do not say where on the court a shot was taken, such as the corner or the top of the key, nor left or right (the camera's left is not the court's left). No exclamation marks and no hype words.\n- rank: 1 to 10, how much a fan of either team wants to see it (10 is game-defining).\n- confidence: 0 to 1, how sure you are that the outcome happened as described.\n- score: the score on the venue scoreboard right after the play, as \"<light team points>-<dark team points>\", only when the venue scoreboard is legible in the video at that time (it may sit at the edge of some shots); otherwise \"\". Never compute or guess a score.\n- focus_start, focus_action and basket_x, for a vertical crop, as fractions of the frame width (0 left edge, 1 right edge): focus_start is the horizontal centre of the ball handler 3000 ms before action_ms; focus_action is the player who makes the play, such as the shooter as the ball leaves the hands, not the passer; basket_x is where the basket or goal they attack is at action_ms.\n- build_up_ms: where the possession or move that leads to the play starts, in live footage at normal speed: the inbound, the steal, the tip-off or the first dribble of the drive. For a play the recording shows live to the finish it lies in that shot; for a play it slows down or replays, in the live footage just before.\n- why: one sentence on why it belongs in the reel.\n\nAlso give:\n- sport.\n- light_team and dark_team: kit, a short description of the shirt colours such as \"white with green\"; color, the dominant shirt colour as #rrggbb (for white shirts give the trim colour); name, only when the team name is clearly legible on shirts, banners or the scoreboard, otherwise \"\". Words on shirts are often sponsors, not team names.\n- opener: 3000 to 5000 ms of live footage for the title card's background: a calm wide view of the court or pitch, the line-up or the tip-off, without a scene cut inside.\n- closer: 4000 to 6000 ms of live footage for the end card's background: a celebration, handshakes, the bench or a wide view, without a scene cut inside.",
+        "output": {
+          "mode": "json",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "sport": {
+                "type": "string",
+                "enum": [
+                  "basketball",
+                  "football",
+                  "volleyball",
+                  "handball",
+                  "hockey",
+                  "other"
+                ]
+              },
+              "light_team": {
+                "type": "object",
+                "properties": {
+                  "kit": {
+                    "type": "string"
+                  },
+                  "color": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kit",
+                  "color",
+                  "name"
+                ]
+              },
+              "dark_team": {
+                "type": "object",
+                "properties": {
+                  "kit": {
+                    "type": "string"
+                  },
+                  "color": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kit",
+                  "color",
+                  "name"
+                ]
+              },
+              "opener": {
+                "type": "object",
+                "properties": {
+                  "start_ms": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "end_ms": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                },
+                "required": [
+                  "start_ms",
+                  "end_ms"
+                ]
+              },
+              "closer": {
+                "type": "object",
+                "properties": {
+                  "start_ms": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "end_ms": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                },
+                "required": [
+                  "start_ms",
+                  "end_ms"
+                ]
+              },
+              "moments": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": [
+                        "highlight"
+                      ]
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "label": {
+                      "type": "string",
+                      "enum": [
+                        "three_pointer",
+                        "layup",
+                        "dunk",
+                        "floater",
+                        "jump_shot",
+                        "putback",
+                        "and_one",
+                        "fast_break",
+                        "buzzer_beater",
+                        "free_throw",
+                        "block",
+                        "steal",
+                        "assist",
+                        "goal",
+                        "save",
+                        "shot",
+                        "skill",
+                        "crowd_reaction",
+                        "celebration",
+                        "big_play"
+                      ]
+                    },
+                    "team": {
+                      "type": "string",
+                      "enum": [
+                        "light",
+                        "dark",
+                        "none"
+                      ]
+                    },
+                    "start_ms": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "action_ms": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "end_ms": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "text": {
+                      "type": "string"
+                    },
+                    "rank": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 10
+                    },
+                    "confidence": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 1
+                    },
+                    "score": {
+                      "type": "string"
+                    },
+                    "focus_start": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 1
+                    },
+                    "focus_action": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 1
+                    },
+                    "basket_x": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 1
+                    },
+                    "why": {
+                      "type": "string"
+                    },
+                    "build_up_ms": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "name",
+                    "label",
+                    "team",
+                    "start_ms",
+                    "action_ms",
+                    "end_ms",
+                    "text",
+                    "rank",
+                    "confidence",
+                    "score",
+                    "focus_start",
+                    "focus_action",
+                    "basket_x",
+                    "why",
+                    "build_up_ms"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "sport",
+              "light_team",
+              "dark_team",
+              "opener",
+              "closer",
+              "moments"
+            ]
+          }
+        }
+      }
+    },
+    "plays_wide": {
+      "type": "render",
+      "needs": [
+        "moments",
+        "motion"
+      ],
+      "with": {
+        "template_id": "template:sports-play",
+        "for_each": "moments.metadata.moments",
+        "include": [
+          "motion"
+        ],
+        "width": 1280,
+        "height": 720
+      }
+    },
+    "plays_tall": {
+      "type": "render",
+      "needs": [
+        "moments",
+        "motion",
+        "detect"
+      ],
+      "with": {
+        "template_id": "template:sports-play",
+        "for_each": "moments.metadata.moments",
+        "include": [
+          "motion",
+          "detect"
+        ],
+        "width": 1080,
+        "height": 1100
+      }
+    },
+    "reel": {
+      "type": "render",
+      "needs": [
+        "moments",
+        "scenes",
+        "plays_wide"
+      ],
+      "with": {
+        "template_id": "template:sports-reel",
+        "include": [
+          "moments",
+          "scenes",
+          "plays_wide"
+        ],
+        "width": 1280,
+        "height": 720,
+        "duration_ms": 75000
+      }
+    },
+    "vertical": {
+      "type": "render",
+      "needs": [
+        "moments",
+        "scenes",
+        "plays_tall"
+      ],
+      "with": {
+        "template_id": "template:sports-reel",
+        "include": [
+          "moments",
+          "scenes",
+          "plays_tall"
+        ],
+        "width": 1080,
+        "height": 1920,
+        "duration_ms": 30000
+      }
+    },
+    "publish": {
+      "type": "publish",
+      "needs": [
+        "reel",
+        "vertical"
+      ]
+    }
+  }
+}
