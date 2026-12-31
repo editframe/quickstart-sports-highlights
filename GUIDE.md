@@ -7,7 +7,7 @@ This pipeline turns the full recording of an amateur game into highlight reels. 
 The example ran on ten minutes of a Slovenian women's league basketball game from one courtside camera. [Explore the example](https://editframe.com/factory/examples/sports-highlights) to see the input, workflow, and outputs together.
 
 > [!NOTE]
-> The `moments` step is an `llm` step. Editframe enables pipelines, and `llm` steps, for an organization after you [tell us about your footage](https://editframe.com/factory#contact).
+> The `moments` step is an `llm` step. See [model inputs and limits](https://editframe.com/docs/api/pipelines#step-types).
 
 ## What it produces
 

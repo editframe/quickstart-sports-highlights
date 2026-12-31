@@ -6,7 +6,7 @@ Turn a game recording into a 16:9 recap reel and a 9:16 reel: cuts, motion, ball
 
 ## Quick start
 
-Use Node.js 24 and npm. You need an Editframe organization with [Pipelines and LLM steps enabled](https://editframe.com/factory#contact). Hosted processing can incur charges.
+Use Node.js 24 and npm. You need an Editframe organization. Hosted processing can incur charges.
 
 ```bash
 git clone https://github.com/editframe/quickstart-sports-highlights.git
